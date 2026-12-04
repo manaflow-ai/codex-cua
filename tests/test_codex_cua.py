@@ -84,6 +84,54 @@ class ParsePointTest(unittest.TestCase):
             cua.parse_point("a,b", "--to")
 
 
+class CodexBinTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.wrapper = Path(self.dir.name) / "wrapper-codex"
+        self.signed = Path(self.dir.name) / "signed-codex"
+        for path in (self.wrapper, self.signed):
+            path.write_text("#!/bin/sh\n")
+            path.chmod(0o755)
+        self.env = mock.patch.dict(os.environ, {}, clear=False)
+        self.env.start()
+        os.environ.pop("CODEX_BIN", None)
+
+    def tearDown(self):
+        self.env.stop()
+        self.dir.cleanup()
+
+    def pick(self, teams):
+        with mock.patch.object(cua.shutil, "which", return_value=str(self.wrapper)), \
+                mock.patch.object(cua.Path, "home", return_value=Path(self.dir.name) / "no-home"), \
+                mock.patch.object(cua, "codex_team_id", side_effect=lambda p: teams.get(p, "")), \
+                mock.patch.object(cua.os.path, "isfile", side_effect=lambda p: p.startswith(self.dir.name) and Path(p).is_file()):
+            return cua.codex_bin()
+
+    def test_prefers_openai_signed_binary_over_path_wrapper(self):
+        bundled = "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex"
+        real_isfile = os.path.isfile
+        with mock.patch.object(cua.shutil, "which", return_value=str(self.wrapper)), \
+                mock.patch.object(cua.Path, "home", return_value=Path(self.dir.name) / "no-home"), \
+                mock.patch.object(cua.os.path, "isfile", side_effect=lambda p: p == bundled or real_isfile(p)), \
+                mock.patch.object(cua.os, "access", return_value=True), \
+                mock.patch.object(cua, "codex_team_id", side_effect=lambda p: cua.OPENAI_TEAM_ID if p == bundled else ""):
+            self.assertEqual(cua.codex_bin(), bundled)
+
+    def test_falls_back_to_unsigned_path_binary(self):
+        self.assertEqual(self.pick({}), str(self.wrapper))
+
+    def test_team_id_parses_codesign_and_tolerates_missing_codesign(self):
+        result = mock.Mock(stderr="Executable=/x\nTeamIdentifier=2DC432GLL2\n")
+        with mock.patch.object(cua.subprocess, "run", return_value=result):
+            self.assertEqual(cua.codex_team_id("/x"), "2DC432GLL2")
+        with mock.patch.object(cua.subprocess, "run", side_effect=FileNotFoundError()):
+            self.assertEqual(cua.codex_team_id("/x"), "")
+
+    def test_explicit_codex_bin_wins(self):
+        os.environ["CODEX_BIN"] = str(self.signed)
+        self.assertEqual(self.pick({}), str(self.signed))
+
+
 class SessionSecurityTest(unittest.TestCase):
     def setUp(self):
         self.home = tempfile.TemporaryDirectory()
