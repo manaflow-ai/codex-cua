@@ -100,20 +100,41 @@ def tree_matches(text: str, pattern: str, case_sensitive: bool = False) -> list[
     return matches
 
 
+def codex_team_id(path: str) -> str:
+    """Team identifier of a binary's code signature, or "" when unsigned."""
+    try:
+        signing = subprocess.run(
+            ["/usr/bin/codesign", "-dv", "--verbose=2", path],
+            capture_output=True,
+            text=True,
+            timeout=20,
+            check=False,
+        ).stderr
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return next((l.split("=", 1)[1] for l in signing.splitlines() if l.startswith("TeamIdentifier=")), "")
+
+
 def codex_bin() -> str:
     explicit = os.environ.get("CODEX_BIN")
     if explicit:
         return explicit
     candidates = [
+        "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
         "/Applications/ChatGPT.app/Contents/Resources/codex",
         str(Path.home() / ".codex" / "bin" / "codex"),
     ]
     found = shutil.which("codex")
     if found:
         candidates.append(found)
-    for c in candidates:
-        if os.path.isfile(c) and os.access(c, os.X_OK):
+    runnable = [c for c in candidates if os.path.isfile(c) and os.access(c, os.X_OK)]
+    # Computer Use accepts only an OpenAI-signed host, and the codex on PATH is
+    # often a wrapper or a local build. Prefer the first OpenAI-signed binary.
+    for c in runnable:
+        if codex_team_id(c) == OPENAI_TEAM_ID:
             return c
+    if runnable:
+        return runnable[0]
     raise SystemExit(
         "codex CLI not found. Install the Codex/ChatGPT desktop app or set CODEX_BIN."
     )
@@ -1839,14 +1860,7 @@ def _doctor_prerequisites(check) -> bool:
         codex = None
     if codex:
         try:
-            signing = subprocess.run(
-                ["/usr/bin/codesign", "-dv", "--verbose=2", codex],
-                capture_output=True,
-                text=True,
-                timeout=20,
-                check=False,
-            ).stderr
-            team = next((l.split("=", 1)[1] for l in signing.splitlines() if l.startswith("TeamIdentifier=")), "")
+            team = codex_team_id(codex)
             check(
                 "codex signed by OpenAI",
                 team == OPENAI_TEAM_ID,
