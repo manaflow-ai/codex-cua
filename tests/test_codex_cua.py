@@ -120,6 +120,13 @@ class CodexBinTest(unittest.TestCase):
     def test_falls_back_to_unsigned_path_binary(self):
         self.assertEqual(self.pick({}), str(self.wrapper))
 
+    def test_team_id_parses_codesign_and_tolerates_missing_codesign(self):
+        result = mock.Mock(stderr="Executable=/x\nTeamIdentifier=2DC432GLL2\n")
+        with mock.patch.object(cua.subprocess, "run", return_value=result):
+            self.assertEqual(cua.codex_team_id("/x"), "2DC432GLL2")
+        with mock.patch.object(cua.subprocess, "run", side_effect=FileNotFoundError()):
+            self.assertEqual(cua.codex_team_id("/x"), "")
+
     def test_explicit_codex_bin_wins(self):
         os.environ["CODEX_BIN"] = str(self.signed)
         self.assertEqual(self.pick({}), str(self.signed))

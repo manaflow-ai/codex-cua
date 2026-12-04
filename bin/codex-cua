@@ -107,6 +107,7 @@ def codex_team_id(path: str) -> str:
             ["/usr/bin/codesign", "-dv", "--verbose=2", path],
             capture_output=True,
             text=True,
+            errors="replace",
             timeout=20,
             check=False,
         ).stderr
